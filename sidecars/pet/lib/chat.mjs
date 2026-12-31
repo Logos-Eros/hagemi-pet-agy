@@ -121,8 +121,8 @@ export async function lookWithAgy({ prompt, image, model, tmpDir, run = execFile
 }
 
 export class Chat {
-  constructor({ ls, models, callCustomApi = defaultCallCustomApi, getSettings, getLanguage, getFacts = () => [], tmpDir, now = Date.now, log = () => {}, onChange = () => {}, look = lookWithAgy, onLook = () => {}, cooldowns = new Map() }) {
-    Object.assign(this, { ls, models, callCustomApi, getSettings, getLanguage, getFacts, tmpDir, now, log, onChange, look, onLook, cooldowns });
+  constructor({ ls, models, callCustomApi = defaultCallCustomApi, getSettings, getLanguage, getFacts = () => [], getOutfitPersona = () => '', tmpDir, now = Date.now, log = () => {}, onChange = () => {}, look = lookWithAgy, onLook = () => {}, cooldowns = new Map() }) {
+    Object.assign(this, { ls, models, callCustomApi, getSettings, getLanguage, getFacts, getOutfitPersona, tmpDir, now, log, onChange, look, onLook, cooldowns });
     this.messages = [];
     // model id -> whether it really sees inline pictures, learned once per run.
     this.vision = new Map();
@@ -278,7 +278,9 @@ export class Chat {
 
   // The proven request shape, the one her comments use: one prompt holding the whole conversation.
   async ask(model, image, language, settings) {
-    const system = systemPrompt({ language, personaExtra: settings.ai.personaExtra, facts: this.getFacts(language) });
+    const outfitPersona = this.getOutfitPersona?.(language) || '';
+    const personaExtra = [outfitPersona, settings.ai.personaExtra].filter(Boolean).join('\n');
+    const system = systemPrompt({ language, personaExtra, facts: this.getFacts(language) });
     const turns = this.messages.filter(message => message.role === 'user' || message.role === 'model').slice(-HISTORY_LIMIT)
       .map(message => ({
         role: message.role,
@@ -306,7 +308,9 @@ export class Chat {
 
   async askCustom(ai, config, image, language) {
     const zh = language === 'zhs';
-    const system = systemPrompt({ language, personaExtra: ai.personaExtra, facts: this.getFacts(language) });
+    const outfitPersona = this.getOutfitPersona?.(language) || '';
+    const personaExtra = [outfitPersona, ai.personaExtra].filter(Boolean).join('\n');
+    const system = systemPrompt({ language, personaExtra, facts: this.getFacts(language) });
     const turns = this.messages.filter(message => message.role === 'user' || message.role === 'model').slice(-HISTORY_LIMIT)
       .map(message => {
         let text = message.text || (zh ? '（看看我的屏幕）' : '(look at my screen)');

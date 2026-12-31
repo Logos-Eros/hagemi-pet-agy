@@ -69,7 +69,7 @@ async function discover(env = process.env, transport = post) {
   let rows = [];
   if (platform === 'win32') {
     const script = "Get-CimInstance Win32_Process -Filter \"Name='language_server.exe'\" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress";
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 8000, maxBuffer: 1 << 20 });
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, timeout: 8000, maxBuffer: 1 << 20 });
     rows = stdout.trim() ? [JSON.parse(stdout)].flat().map(r => ({ pid: r.ProcessId, command: r.CommandLine || '' })) : [];
   } else {
     const { stdout } = await exec('ps', ['-ww', '-axo', 'pid=,args='], { timeout: 8000, maxBuffer: 1 << 22 });

@@ -133,11 +133,12 @@ HAGEMI.boot = async function boot(send, options = {}) {
   let current = null, previous = null, fade = 1, fadeStart = 0, wantedPose = null, outfit = 'default';
 
   function resolvePose(name) {
-    const winter = outfit === 'winter' && HAGEMI.outfits?.winter;
-    // A festival with no winter art of its own keeps its costume rather than a stand-in pose.
-    if (winter && winter[name] && !(winter[name].alias && name.startsWith('fest_'))) {
-      const target = winter[name].alias || name;
-      return { cacheKey: `winter:${name}`, artPrefix: 'winter/', artName: target, info: winter[target] || winter[name] };
+    const pack = outfit && outfit !== 'default' && HAGEMI.outfits?.[outfit];
+    // A festival with no outfit art of its own keeps its costume rather than a stand-in pose.
+    if (pack && pack[name] && !(pack[name].alias && name.startsWith('fest_'))) {
+      const target = pack[name].alias || name;
+      const artPrefix = outfit === 'winter' ? 'winter/' : `custom/${outfit}/`;
+      return { cacheKey: `${outfit}:${name}`, artPrefix, artName: target, info: pack[target] || pack[name] };
     }
     return { cacheKey: name, artPrefix: '', artName: name, info: HAGEMI.rigData[name] };
   }
@@ -195,11 +196,19 @@ HAGEMI.boot = async function boot(send, options = {}) {
     if (!art || !running) return;
     fx.setCloneImage(await createImageBitmap(art, { resizeWidth: 222, resizeHeight: 256, resizeQuality: 'high' }));
   }
+  let currentOutfitEl = null;
+  const outfitLabelOf = id => {
+    if (!id || id === 'default') return ui.outfit_default || 'Everyday';
+    if (id === 'winter') return ui.outfit_winter || 'Festive winter';
+    const custom = (HAGEMI.customOutfits || []).find(item => item.id === id);
+    return ui[`outfit_${id}`] || custom?.name?.zhs || custom?.name?.en || id;
+  };
   // The sidecar decides what she wears, since "automatic" follows the calendar.
   function wear(next) {
     if (!next || next === outfit) return;
     outfit = next;
     animator.setMood({ outfit });
+    if (currentOutfitEl) currentOutfitEl.textContent = `${ui.outfit_current || 'Wearing: '}${outfitLabelOf(outfit)}`;
     const target = wantedPose || 'idle';
     wantedPose = null;
     usePose(target);
@@ -482,6 +491,7 @@ HAGEMI.boot = async function boot(send, options = {}) {
     item('💬', t('chat_menu', 'Chat with Hagemi…'), () => openChat('chat'), { lead: true });
     item('🗨️', t('talk', 'Say something'), () => send({ type: 'talk' }));
     item('🤚', t('pat', 'Pat her head'), () => petted());
+    item('🎲', t('menu_shuffle_outfit', 'Random outfit'), () => send({ type: 'shuffle_outfit' }));
     item('💰', t('check_balance', 'Check quota & balance…'), () => openBalancePanel(true));
     divider();
     const menuSliders = make('div', 'menu-sliders', menu);
@@ -884,7 +894,85 @@ HAGEMI.boot = async function boot(send, options = {}) {
     field(ui.animation || 'Animation', select(s.animation, [['smooth', ui.animation_smooth], ['balanced', ui.animation_balanced], ['saver', ui.animation_saver]], value => patch({ animation: value })));
     field(ui.chattiness || 'Chattiness', select(s.chattiness, [['quiet', ui.chattiness_quiet], ['normal', ui.chattiness_normal], ['chatty', ui.chattiness_chatty]], value => patch({ chattiness: value })));
     field(ui.followCursor || 'Watch the cursor', check(s.followCursor, value => patch({ followCursor: value })));
-    field(ui.outfit || 'Outfit', select(s.outfit || 'auto', [['auto', ui.outfit_auto], ['default', ui.outfit_default], ['winter', ui.outfit_winter]], value => patch({ outfit: value })));
+    const outfitItems = [
+      ['default', ui.outfit_default || 'Everyday'],
+      ['winter', ui.outfit_winter || 'Festive winter'],
+      ...(HAGEMI.customOutfits || []).map(item => [item.id, ui[`outfit_${item.id}`] || item.name?.zhs || item.name?.en || item.id]),
+    ];
+    const outfitChoices = [
+      ['auto', ui.outfit_auto],
+      ['random', ui.outfit_random || 'Random (weighted)'],
+      ...outfitItems,
+    ];
+    field(ui.outfit || 'Outfit', select(s.outfit || 'auto', outfitChoices, value => { patch({ outfit: value }); rerenderPanel(); }));
+    currentOutfitEl = null;
+    if ((s.outfit || 'auto') === 'random') {
+      const card = make('div', 'update-card', into);
+      const topRow = make('div', 'slider-head', card);
+      topRow.style.flexWrap = 'wrap';
+      topRow.style.gap = '6px';
+      currentOutfitEl = make('span', 'slider-label', topRow);
+      currentOutfitEl.textContent = `${ui.outfit_current || 'Wearing: '}${outfitLabelOf(outfit)}`;
+      const shuffleBtn = button('size-reset', topRow, ui.outfit_shuffle || '🎲 Shuffle now', () => send({ type: 'shuffle_outfit' }));
+      shuffleBtn.style.marginRight = '4px';
+      button('size-reset', topRow, ui.outfit_weights_reset || 'Reset equal', () => { patch({ outfitWeights: { __reset: true } }); rerenderPanel(); });
+      const rotateRow = make('div', 'field', card);
+      make('span', 'label', rotateRow).textContent = ui.outfit_rotate || 'Auto switch';
+      rotateRow.appendChild(select(String(s.outfitRotateMin ?? 30), [
+        ['0', ui.outfit_rotate_0 || 'On startup only'],
+        ['15', ui.outfit_rotate_15 || 'Every 15 min'],
+        ['30', ui.outfit_rotate_30 || 'Every 30 min'],
+        ['60', ui.outfit_rotate_60 || 'Every 60 min'],
+        ['1440', ui.outfit_rotate_1440 || 'Daily'],
+      ], value => patch({ outfitRotateMin: Number(value) })));
+      const weightNote = make('div', 'panel-note', card);
+      weightNote.style.margin = '6px 0 4px';
+      weightNote.textContent = ui.outfit_weights || 'Random weights (0 = exclude)';
+      const savedWeights = s.outfitWeights || {};
+      const draftWeights = {};
+      for (const [id] of outfitItems) {
+        draftWeights[id] = Object.prototype.hasOwnProperty.call(savedWeights, id) ? Number(savedWeights[id]) : 1;
+      }
+      const weightDisplays = [];
+      const refreshWeightLabels = () => {
+        const total = outfitItems.reduce((sum, [id]) => sum + Math.max(0, Number(draftWeights[id]) || 0), 0);
+        for (const { id, valEl } of weightDisplays) {
+          const w = Math.max(0, Number(draftWeights[id]) || 0);
+          const pct = total > 0 ? Math.round((w / total) * 100) : Math.round(100 / outfitItems.length);
+          valEl.textContent = `${w} (${pct}%)`;
+        }
+      };
+      for (const [id, label] of outfitItems) {
+        const block = make('div', 'slider-block', card);
+        block.style.margin = '4px 0 6px';
+        const head = make('div', 'slider-head', block);
+        head.style.marginBottom = '4px';
+        make('span', 'slider-label', head).textContent = label;
+        const valEl = make('span', 'slider-val', head);
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.className = 'slider-track';
+        range.setAttribute('aria-label', label);
+        range.min = '0';
+        range.max = '10';
+        range.step = '1';
+        range.value = String(draftWeights[id]);
+        setRangeFill(range);
+        range.addEventListener('input', () => {
+          draftWeights[id] = Number(range.value);
+          setRangeFill(range);
+          refreshWeightLabels();
+        });
+        range.addEventListener('change', () => {
+          const nextVal = Number(range.value);
+          draftWeights[id] = nextVal;
+          patch({ outfitWeights: { [id]: nextVal } });
+        });
+        block.appendChild(range);
+        weightDisplays.push({ id, valEl });
+      }
+      refreshWeightLabels();
+    }
     field(ui.theme || 'Theme', select(s.theme || 'auto', [['auto', ui.theme_auto || 'Auto'], ['light', ui.theme_light || 'Light'], ['dark', ui.theme_dark || 'Dark']], value => patch({ theme: value })));
     field(ui.quotaHoverDelayMs || 'Quota hover delay (ms, 0 = instant)', number(s.quotaHoverDelayMs, 0, 10000, value => patch({ quotaHoverDelayMs: value })));
     field(ui.eyeCareMin || 'Eye-care reminder', select(String(s.eyeCareMin ?? 0), [['0', ui.eyeCare_0 || 'Off'], ['15', ui.eyeCare_15 || 'Every 15 min'], ['30', ui.eyeCare_30 || 'Every 30 min']], value => patch({ eyeCareMin: Number(value) })));
@@ -1520,8 +1608,14 @@ HAGEMI.boot = async function boot(send, options = {}) {
         nextCustom[name] = merged;
       }
     }
+    let nextOutfitWeights = settings.outfitWeights || {};
+    if (change.outfitWeights === null || change.outfitWeights?.__reset === true) {
+      nextOutfitWeights = {};
+    } else if (change.outfitWeights && typeof change.outfitWeights === 'object' && !Array.isArray(change.outfitWeights)) {
+      nextOutfitWeights = { ...nextOutfitWeights, ...change.outfitWeights };
+    }
     const nextAi = { ...settings.ai, ...change.ai, custom: nextCustom };
-    settings = { ...settings, ...change, balance: nextBalance, ai: nextAi };
+    settings = { ...settings, ...change, outfitWeights: nextOutfitWeights, balance: nextBalance, ai: nextAi };
     applyVisibility();
     applySize();
     applyBubbleScale();

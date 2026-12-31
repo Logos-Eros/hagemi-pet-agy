@@ -12,6 +12,11 @@
 
 </div>
 
+> [!NOTE]
+> **个人魔改版说明**：本仓库是基于 [KCFindstr/hagemi-pet-agy](https://github.com/KCFindstr/hagemi-pet-agy) 的个人 Fork。
+> 主要新增了外部自定义服装/角色包支持（在 `<dataDir>/outfits/<id>/` 下加载自定义 `rig.json`、`outfit.json`、立绘 `.webp`、人设与台词）。
+> 原项目代码（MIT）与角色美术资源（CC BY-NC-SA 4.0）的开源协议及署名完整保留在 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md) 中。
+
 ## 她陪你一起干活
 
 <table>

@@ -11,11 +11,12 @@ import { Chat } from './lib/chat.mjs';
 import { callCustomApi, redactSecrets, validateCustomApiConfig } from './lib/custom-api.mjs';
 import { promote } from './lib/fallback.mjs';
 import { DESKTOP_SCRIPT, DesktopPet } from './lib/desktop-pet.mjs';
-import { ambientTriggers, chooseState, classifyTurnEnd, eyeCare, festival, isLate, modelFamily, outfitFor, progressCadence, REACTIONS, timeOfDay } from './lib/director.mjs';
-import { fill, resolveLanguage, UI } from './lib/lines.mjs';
+import { ambientTriggers, chooseState, classifyTurnEnd, eyeCare, festival, isLate, modelFamily, outfitFor, pickWeightedOutfit, progressCadence, REACTIONS, timeOfDay } from './lib/director.mjs';
+import { fill, pickLine, resolveLanguage, UI } from './lib/lines.mjs';
 import { LanguageServer } from './lib/ls-client.mjs';
 import { Monitor } from './lib/monitor.mjs';
 import { elsewhereMessage, PanelServer, panelPage } from './lib/panel.mjs';
+import { buildOutfitVoiceMap, discoverCustomOutfits } from './lib/outfits.mjs';
 import { hagemiPaths } from './lib/paths.mjs';
 import { buildPrompt, parseReply, scrub } from './lib/persona.mjs';
 import { formatBalanceError, formatBalanceSpeech, formatDuration, isResetSoon, levelForModel, modelInUse, parseQuota, quotaEvents, quotaRows, summarize } from './lib/quota.mjs';
@@ -29,7 +30,12 @@ const MINUTE = 60000;
 const log = message => console.log(`[hagemi] ${message}`);
 if (trustSystemCerts()) log('using the system certificate store');
 
-const { geminiDir, appDataDir, dataDir, desktopRuntimeDir } = hagemiPaths();
+const { geminiDir, appDataDir, dataDir, desktopRuntimeDir, outfitsDir } = hagemiPaths();
+const customOutfits = discoverCustomOutfits(outfitsDir);
+const allOutfitIds = ['default', 'winter', ...customOutfits.map(o => o.id)];
+const availableOutfits = new Set(allOutfitIds);
+const outfitVoices = buildOutfitVoiceMap(customOutfits);
+if (customOutfits.length) log(`loaded ${customOutfits.length} custom outfit(s): ${customOutfits.map(o => o.id).join(', ')}`);
 
 // The host starts sidecars inside the plugin folder, and on Windows the current directory of a
 // running process cannot be removed. Move out so the plugin can be updated or uninstalled.
@@ -57,9 +63,46 @@ let selectedModel = null;
 let chatStats = null, floatingWindows = 0;
 let activeSince = null, lastToolAt = 0, compactingUntil = 0;
 let lastFactsJson = '', lastLoggedState = null, lastState = null;
+let randomOutfit = null, lastOutfitRollAt = Date.now();
+
+const outfitWeightOf = id => {
+  const weights = settings.value.outfitWeights;
+  if (weights && Object.prototype.hasOwnProperty.call(weights, id)) {
+    const parsed = Number(weights[id]);
+    if (Number.isFinite(parsed)) return Math.max(0, Math.min(10, Math.round(parsed)));
+  }
+  return 1;
+};
+
+function rollOutfit({ avoid = randomOutfit, announce = false } = {}) {
+  randomOutfit = pickWeightedOutfit(allOutfitIds, settings.value.outfitWeights, { avoid });
+  lastOutfitRollAt = Date.now();
+  if (announce) {
+    publishFacts(true);
+    pets.broadcast({ t: 'react', state: 'happy', ms: 2600, gesture: 'hop', burst: 'sparkles' });
+    const lang = language();
+    const voice = outfitVoices[randomOutfit];
+    const hasCustomPoke = Array.isArray(voice?.lines?.[lang]?.poke) && voice.lines[lang].poke.length > 0;
+    const trigger = hasCustomPoke ? 'poke' : `greet_${timeOfDay(new Date())}`;
+    const line = pickLine(lang, trigger, {}, Math.random, {
+      outfit: randomOutfit,
+      outfitLines: voice?.lines,
+      customChance: 1,
+    });
+    if (line?.text) pets.broadcast({ t: 'say', text: line.text, mood: line.mood || 'happy', ai: false, force: true });
+  }
+  return randomOutfit;
+}
+
+if (settings.value.outfit === 'random') rollOutfit({ avoid: null });
 
 const language = () => resolveLanguage(settings.value.language, appLanguage);
-const ui = () => UI[language()];
+const ui = () => {
+  const lang = language();
+  const extra = {};
+  for (const item of customOutfits) extra[`outfit_${item.id}`] = item.name?.[lang] || item.name?.en || item.id;
+  return { ...UI[lang], ...extra };
+};
 // Never send plaintext API keys back to renderer pages (CDP, desktop, or side pane).
 const publicSettings = (value = settings.value) => {
   const custom = {};
@@ -132,6 +175,7 @@ const chat = new Chat({
   getSettings: () => settings.value,
   getLanguage: language,
   getFacts: chatFacts,
+  getOutfitPersona: lang => outfitVoices[wearing()]?.persona?.[lang === 'zhs' ? 'zhs' : 'en'] || '',
   tmpDir: join(dataDir, 'tmp'),
   onChange: state => pets.broadcast({ t: 'chat', chat: state }),
   // A headless agy look would show up as a conversation of its own; she is not watching herself.
@@ -142,6 +186,8 @@ const brain = new Brain({
   getSettings: () => settings.value,
   getLanguage: language,
   getPresence: () => presence,
+  getOutfit: () => wearing(),
+  getOutfitVoice: id => outfitVoices[id] || null,
   // Comments are paid for by their own models, not by the one selected for the agent: she stops
   // only once every model she may use is low.
   getQuotaLevel: () => {
@@ -177,7 +223,9 @@ function hudRows() {
   return rows;
 }
 
-const wearing = () => outfitFor(settings.value.outfit, new Date());
+function wearing() {
+  return outfitFor(settings.value.outfit, new Date(), availableOutfits, { randomOutfit });
+}
 
 function publishFacts(force = false) {
   // She naps when neither the agents nor you have done anything for a while.
@@ -414,8 +462,19 @@ function checkEyeCare() {
   if (due) moment('eye_care', { durationMin: mins, vars: { count: mins } });
 }
 
+function checkOutfitRotation() {
+  if (settings.value.outfit !== 'random') return;
+  const mins = Number(settings.value.outfitRotateMin) || 0;
+  if (mins <= 0) return;
+  if (Date.now() - lastOutfitRollAt >= mins * MINUTE) {
+    rollOutfit({ avoid: randomOutfit });
+    publishFacts(true);
+  }
+}
+
 function ambient() {
   checkEyeCare();
+  checkOutfitRotation();
   for (const trigger of ambientTriggers({
     now: Date.now(), active: facts.running > 0, activeSinceMs: activeSince ? Date.now() - activeSince : 0,
     lastRemarkAgoMs: Date.now() - brain.lastBubbleAt, idleMs: Math.min(facts.idleMs || 0, presence.idleMs ?? Infinity),
@@ -674,6 +733,15 @@ function onPetMessage(message, from) {
       if (known.includes(message.kind)) brain.consider(message.kind, {}).catch(() => {});
       break;
     }
+    case 'shuffle_outfit': {
+      const current = wearing();
+      if (settings.value.outfit !== 'random') {
+        settings.patch({ outfit: 'random' });
+        pets.broadcast({ t: 'settings', settings: publicSettings(settings.value), ui: ui() });
+      }
+      rollOutfit({ avoid: current, announce: true });
+      break;
+    }
     case 'error':
       log(`pet error: ${String(message.message).slice(0, 400)}`);
       break;
@@ -687,6 +755,7 @@ function onPetMessage(message, from) {
 function changeSettings(change) {
   const before = settings.value;
   const beforeLang = language();
+  const beforeWearing = wearing();
   settings.patch(change);
   const after = settings.value;
   const langChanged = language() !== beforeLang;
@@ -698,7 +767,17 @@ function changeSettings(change) {
   const balanceChanged = JSON.stringify(before.balance) !== JSON.stringify(after.balance);
   if (after.eyeCareMin !== before.eyeCareMin) lastEyeCareAt = Date.now();
   const hudChanged = JSON.stringify(before.hud) !== JSON.stringify(after.hud);
-  if (after.language !== before.language || modelsChanged || after.size !== before.size || after.customSizePx !== before.customSizePx || after.bubbleScale !== before.bubbleScale || after.outfit !== before.outfit || after.theme !== before.theme || after.eyeCareMin !== before.eyeCareMin || hudChanged || balanceChanged) {
+  const weightsChanged = JSON.stringify(before.outfitWeights) !== JSON.stringify(after.outfitWeights);
+  const rotateChanged = before.outfitRotateMin !== after.outfitRotateMin;
+  if (after.outfit === 'random') {
+    if (before.outfit !== 'random' || !randomOutfit) {
+      rollOutfit({ avoid: beforeWearing });
+    } else if (weightsChanged && outfitWeightOf(randomOutfit) === 0 && allOutfitIds.some(id => outfitWeightOf(id) > 0)) {
+      rollOutfit({ avoid: randomOutfit });
+    }
+    if (rotateChanged) lastOutfitRollAt = Date.now();
+  }
+  if (after.language !== before.language || modelsChanged || after.size !== before.size || after.customSizePx !== before.customSizePx || after.bubbleScale !== before.bubbleScale || after.outfit !== before.outfit || weightsChanged || rotateChanged || after.theme !== before.theme || after.eyeCareMin !== before.eyeCareMin || hudChanged || balanceChanged) {
     pets.broadcast({ t: 'settings', settings: publicSettings(after), ui: ui() });
   }
   if (langChanged) refreshPanes();

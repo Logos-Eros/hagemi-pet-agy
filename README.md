@@ -12,6 +12,11 @@ A chibi Gemini catgirl who lives in your [Antigravity](https://antigravity.googl
 
 </div>
 
+> [!NOTE]
+> **Personal Fork Notice**: This repository is a personal fork of [KCFindstr/hagemi-pet-agy](https://github.com/KCFindstr/hagemi-pet-agy).
+> It adds support for external custom outfits / character packs under `<dataDir>/outfits/<id>/` (custom `rig.json`, optional `outfit.json`, pose `.webp` assets, persona, and lines).
+> All original code (MIT) and character artwork (CC BY-NC-SA 4.0) licenses and credits in [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) remain unchanged.
+
 ## She works alongside you
 
 <table>

@@ -101,11 +101,48 @@ const LUNAR = {
   fest_midautumn: ['2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12'],
 };
 
+// Pick one outfit id by non-negative integer weights (0 excludes it; unlisted outfits default to 1).
+// If every candidate has weight 0, falls back to equal weights so she always has something to wear.
+export function pickWeightedOutfit(availableIds, weights = {}, { avoid = null, random = Math.random } = {}) {
+  const ids = [...new Set((Array.isArray(availableIds) ? availableIds : []).filter(id => typeof id === 'string' && id && id !== 'auto' && id !== 'random'))];
+  if (!ids.length) return 'default';
+  const weightOf = id => {
+    if (weights && Object.prototype.hasOwnProperty.call(weights, id)) {
+      const parsed = Number(weights[id]);
+      if (Number.isFinite(parsed)) return Math.max(0, Math.min(10, Math.round(parsed)));
+    }
+    return 1;
+  };
+  let pool = ids.map(id => ({ id, weight: weightOf(id) })).filter(entry => entry.weight > 0);
+  if (!pool.length) pool = ids.map(id => ({ id, weight: 1 }));
+  if (avoid && pool.length > 1) {
+    const withoutAvoid = pool.filter(entry => entry.id !== avoid);
+    if (withoutAvoid.length) pool = withoutAvoid;
+  }
+  const total = pool.reduce((sum, entry) => sum + entry.weight, 0);
+  let target = Math.max(0, Math.min(0.999999999, Number(random()) || 0)) * total;
+  for (const entry of pool) {
+    target -= entry.weight;
+    if (target < 0) return entry.id;
+  }
+  return pool[pool.length - 1].id;
+}
+
 // What she wears. Left on automatic, she dresses up from December 20 to February 20, which takes in
 // Christmas, New Year and usually Spring Festival. A choice made in settings always wins, so
 // changing her back during that time lasts.
-export function outfitFor(choice, date) {
+export function outfitFor(choice, date, availableOutfits = null, { randomOutfit = null } = {}) {
+  const isAvailable = id => {
+    if (id === 'winter' || id === 'default') return true;
+    if (typeof id !== 'string' || !id || id === 'auto' || id === 'random') return false;
+    if (availableOutfits) {
+      return typeof availableOutfits.has === 'function' ? availableOutfits.has(id) : Array.isArray(availableOutfits) && availableOutfits.includes(id);
+    }
+    return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id);
+  };
+  if (choice === 'random') return isAvailable(randomOutfit) ? randomOutfit : 'default';
   if (choice === 'winter' || choice === 'default') return choice;
+  if (typeof choice === 'string' && choice && choice !== 'auto' && isAvailable(choice)) return choice;
   const month = date.getMonth() + 1, day = date.getDate();
   return (month === 12 && day >= 20) || month === 1 || (month === 2 && day <= 20) ? 'winter' : 'default';
 }

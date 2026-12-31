@@ -11,6 +11,8 @@ export const DEFAULTS = Object.freeze({
   animation: 'balanced',
   followCursor: true,
   outfit: 'auto',
+  outfitWeights: Object.freeze({}),
+  outfitRotateMin: 30,
   // Her bubble, menus, settings and chat: 'auto' follows the app's theme, or the system's.
   theme: 'auto',
   autoCheckUpdates: true,
@@ -70,6 +72,23 @@ export const DEFAULTS = Object.freeze({
   }),
 });
 
+const OUTFIT_CHOICE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const OUTFIT_WEIGHT_RESERVED = new Set(['auto', 'random']);
+const sanitizeOutfitWeights = (value, fallback) => {
+  if (value === null) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...(fallback || {}) };
+  const out = {};
+  let count = 0;
+  for (const [key, raw] of Object.entries(value)) {
+    if (count >= 64) break;
+    if (!OUTFIT_CHOICE.test(key) || OUTFIT_WEIGHT_RESERVED.has(key)) continue;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) continue;
+    out[key] = Math.round(Math.min(10, Math.max(0, parsed)));
+    count += 1;
+  }
+  return out;
+};
 const oneOf = (value, options, fallback) => (options.includes(value) ? value : fallback);
 const number = (value, low, high, fallback) => {
   const parsed = Number(value);
@@ -169,7 +188,9 @@ export function sanitize(input = {}, base = DEFAULTS) {
     bubbleScale: Math.round(number(input.bubbleScale, 60, 180, base.bubbleScale)),
     animation: oneOf(input.animation, ['smooth', 'balanced', 'saver'], base.animation),
     followCursor: bool(input.followCursor, base.followCursor),
-    outfit: oneOf(input.outfit, ['auto', 'default', 'winter'], base.outfit),
+    outfit: typeof input.outfit === 'string' && OUTFIT_CHOICE.test(input.outfit) ? input.outfit : base.outfit,
+    outfitWeights: sanitizeOutfitWeights(input.outfitWeights, base.outfitWeights),
+    outfitRotateMin: oneOf(Number(input.outfitRotateMin), [0, 15, 30, 60, 1440], base.outfitRotateMin),
     theme: oneOf(input.theme, ['auto', 'light', 'dark'], base.theme),
     autoCheckUpdates: bool(input.autoCheckUpdates, base.autoCheckUpdates),
     autoInstallUpdates: bool(input.autoInstallUpdates, base.autoInstallUpdates),
@@ -238,9 +259,16 @@ export class SettingsStore {
     for (const name of CUSTOM_PROVIDERS) {
       custom[name] = { ...this.value.ai.custom[name], ...change.ai?.custom?.[name] };
     }
+    let outfitWeights = this.value.outfitWeights;
+    if (change.outfitWeights === null || change.outfitWeights?.__reset === true) {
+      outfitWeights = {};
+    } else if (change.outfitWeights && typeof change.outfitWeights === 'object' && !Array.isArray(change.outfitWeights)) {
+      outfitWeights = { ...this.value.outfitWeights, ...change.outfitWeights };
+    }
     const merged = {
       ...this.value,
       ...change,
+      outfitWeights,
       quota: { ...this.value.quota, ...change.quota },
       hud: { ...this.value.hud, ...change.hud },
       balance: { ...this.value.balance, ...change.balance },

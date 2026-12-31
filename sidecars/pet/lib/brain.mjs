@@ -149,8 +149,8 @@ export class ModelResolver {
 }
 
 export class Brain {
-  constructor({ ls, budget, models, callCustomApi = defaultCallCustomApi, getSettings, getLanguage, getPresence, getQuotaLevel, now = Date.now, random = Math.random, say, log = () => {}, cooldowns = new Map() }) {
-    Object.assign(this, { ls, budget, models, callCustomApi, getSettings, getLanguage, getPresence, getQuotaLevel, now, random, say, log, cooldowns });
+  constructor({ ls, budget, models, callCustomApi = defaultCallCustomApi, getSettings, getLanguage, getPresence, getQuotaLevel, getOutfit = () => 'default', getOutfitVoice = () => null, now = Date.now, random = Math.random, say, log = () => {}, cooldowns = new Map() }) {
+    Object.assign(this, { ls, budget, models, callCustomApi, getSettings, getLanguage, getPresence, getQuotaLevel, getOutfit, getOutfitVoice, now, random, say, log, cooldowns });
     this.lastTrigger = new Map();
     this.lastBubbleAt = 0;
     this.lastBubbleWasAi = false;
@@ -248,6 +248,13 @@ export class Brain {
     return { situation: situations[trigger] || trigger, facts };
   }
 
+  combinePersona(language, baseExtra = '') {
+    const outfit = this.getOutfit?.() || 'default';
+    const voice = this.getOutfitVoice?.(outfit);
+    const outfitPersona = voice?.persona?.[language === 'zhs' ? 'zhs' : 'en'] || '';
+    return [outfitPersona, baseExtra].filter(Boolean).join('\n');
+  }
+
   async generate(trigger, context, language, { force = false } = {}) {
     const { ai } = this.getSettings();
     const isCustom = ai.provider && ai.provider !== 'antigravity';
@@ -263,9 +270,11 @@ export class Brain {
       if (!candidates.length) return null;
     }
     const { situation, facts } = this.describe(trigger, context, language);
-    const prompt = buildPrompt({ language, situation, facts, recent: this.recent.slice(-2), personaExtra: ai.personaExtra });
+    const outfit = this.getOutfit?.() || 'default';
+    const personaExtra = this.combinePersona(language, ai.personaExtra);
+    const prompt = buildPrompt({ language, situation, facts, recent: this.recent.slice(-2), personaExtra });
     const dedup = !force && trigger !== 'idle_ponder' && trigger !== 'turn_progress';
-    const key = createHash('sha1').update(`${language}|${situation}|${facts.slice(1).join('|')}`).digest('hex');
+    const key = createHash('sha1').update(`${language}|${outfit}|${situation}|${facts.slice(1).join('|')}`).digest('hex');
     if (dedup && this.seen.has(key) && this.now() - this.seen.get(key) < 30 * MINUTE) {
       this.log('ai skipped: duplicate');
       return null;
@@ -349,7 +358,9 @@ export class Brain {
     this.lastTrigger.set(trigger, now);
     const language = this.getLanguage();
     const scriptKey = line || trigger;
-    const canned = pickLine(language, scriptKey, context.vars);
+    const outfit = this.getOutfit?.() || 'default';
+    const voice = this.getOutfitVoice?.(outfit);
+    const canned = pickLine(language, scriptKey, context.vars, this.random, { outfit, outfitLines: voice?.lines });
     let result = null;
     if (wantsAi) {
       const reply = await this.generate(trigger, context, language, { force });

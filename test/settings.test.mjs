@@ -240,10 +240,10 @@ test('changing her back during a holiday lasts through restarts and later holida
   for (const day of holidays) assert.equal(outfitFor(restarted.value.outfit, day), 'default');
 });
 
-test('the outfit defaults to automatic and only takes known choices', () => {
+test('the outfit defaults to automatic and accepts built-in or valid custom outfit ids', () => {
   assert.equal(DEFAULTS.outfit, 'auto');
-  for (const outfit of ['auto', 'default', 'winter']) assert.equal(sanitize({ outfit }).outfit, outfit);
-  for (const outfit of ['summer', true, 1, null]) assert.equal(sanitize({ outfit }).outfit, 'auto');
+  for (const outfit of ['auto', 'random', 'default', 'winter', 'summer', 'custom_1']) assert.equal(sanitize({ outfit }).outfit, outfit);
+  for (const outfit of ['../bad', 'UPPER', '', true, 1, null]) assert.equal(sanitize({ outfit }).outfit, 'auto');
 });
 
 test('the theme follows the app unless light or dark is chosen, and the choice lasts', () => {

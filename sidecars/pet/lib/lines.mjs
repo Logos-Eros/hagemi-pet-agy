@@ -495,8 +495,19 @@ export const UI = {
     followCursor: "Watch the cursor",
     outfit: "Outfit",
     outfit_auto: "Auto (holidays)",
+    outfit_random: "Random (weighted)",
     outfit_default: "Everyday",
     outfit_winter: "Festive winter",
+    outfit_rotate: "Auto switch",
+    outfit_rotate_0: "On startup only",
+    outfit_rotate_15: "Every 15 min",
+    outfit_rotate_30: "Every 30 min",
+    outfit_rotate_60: "Every 60 min",
+    outfit_rotate_1440: "Daily",
+    outfit_weights: "Random weights (0 = exclude)",
+    outfit_shuffle: "🎲 Shuffle now",
+    outfit_weights_reset: "Reset equal",
+    outfit_current: "Wearing: ",
     theme: "Theme",
     theme_auto: "Auto (follow the app or system)",
     theme_light: "Light",
@@ -666,6 +677,7 @@ export const UI = {
     desktop_retry: "Try again",
     menu_float: "Float on the desktop",
     menu_back: "Back to the side pane",
+    menu_shuffle_outfit: "Random outfit",
     pane_desktop_title: "I'm out on your desktop!",
     pane_desktop_text: "Look for me floating over your apps, nya. Right-click me there for the menu.",
     pane_chat: "💬 Chat",
@@ -736,8 +748,19 @@ export const UI = {
     followCursor: "目光跟随鼠标",
     outfit: "服装",
     outfit_auto: "自动（节日）",
+    outfit_random: "随机（按权重）",
     outfit_default: "日常",
     outfit_winter: "贺岁冬装",
+    outfit_rotate: "自动换装间隔",
+    outfit_rotate_0: "仅启动时随机",
+    outfit_rotate_15: "每 15 分钟",
+    outfit_rotate_30: "每 30 分钟",
+    outfit_rotate_60: "每 60 分钟",
+    outfit_rotate_1440: "每天一次",
+    outfit_weights: "随机出现权重（0 = 不参与）",
+    outfit_shuffle: "🎲 立即随机换一套",
+    outfit_weights_reset: "恢复均等",
+    outfit_current: "当前穿着：",
     theme: "主题",
     theme_auto: "自动（跟随应用或系统）",
     theme_light: "浅色",
@@ -907,6 +930,7 @@ export const UI = {
     desktop_retry: "再试一次",
     menu_float: "飘到桌面上",
     menu_back: "回到侧边栏",
+    menu_shuffle_outfit: "随机换装",
     pane_desktop_title: "本喵飘到桌面上啦！",
     pane_desktop_text: "去你的应用上方找我喵，在那边右键点我就能打开菜单。",
     pane_chat: "💬 聊天",
@@ -929,15 +953,32 @@ export function fill(template, vars = {}) {
 }
 
 // Picks a scripted line, avoiding the one she said last time for this moment.
+// When an outfit provides custom lines for this trigger, blend them in with a high priority
+// (85% for direct interactions, 75% for ambient/event lines) while keeping base lines as variety.
+const INTERACTION_TRIGGERS = new Set(['poke', 'pet', 'annoyed', 'puffed', 'redhot', 'sulk', 'coax', 'grab', 'shaken', 'talk_offline']);
 const lastPicked = new Map();
-export function pickLine(language, trigger, vars = {}, random = Math.random) {
-  const entry = LINES[language]?.[trigger] || LINES.en[trigger];
-  if (!entry) return null;
-  const options = entry.lines;
-  let index = Math.floor(random() * options.length);
-  const key = `${language}:${trigger}`;
-  if (options.length > 1 && index === lastPicked.get(key))
-    index = (index + 1) % options.length;
+export function pickLine(language, trigger, vars = {}, random = Math.random, options = {}) {
+  const lang = language === "zhs" ? "zhs" : "en";
+  const entry = LINES[lang]?.[trigger] || LINES.en[trigger];
+  const customRaw = options?.outfitLines?.[lang]?.[trigger];
+  const customLines = Array.isArray(customRaw) && customRaw.length ? customRaw : null;
+  let useCustom = false;
+  if (customLines) {
+    if (!entry) {
+      useCustom = true;
+    } else {
+      const chance = Number.isFinite(options?.customChance)
+        ? options.customChance
+        : (INTERACTION_TRIGGERS.has(trigger) ? 0.85 : 0.75);
+      useCustom = random() < chance;
+    }
+  }
+  if (!useCustom && !entry) return null;
+  const pool = useCustom ? customLines : entry.lines;
+  let index = Math.floor(random() * pool.length);
+  const key = useCustom ? `${lang}:${options?.outfit || "custom"}:${trigger}` : `${lang}:${trigger}`;
+  if (pool.length > 1 && index === lastPicked.get(key))
+    index = (index + 1) % pool.length;
   lastPicked.set(key, index);
-  return { text: fill(options[index], vars), mood: entry.mood };
+  return { text: fill(pool[index], vars), mood: entry?.mood || "happy" };
 }
